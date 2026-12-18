@@ -8,7 +8,7 @@ from fastapi import Response
 
 # OWASP Password Storage Cheat Sheet baseline for Argon2id: m=19456 KiB
 # (19 MiB), t=2, p=1. Deliberately below argon2-cffi's stronger defaults
-# (64 MiB/t=3/p=4) to keep per-request cost predictable on a small Lightsail
+# (64 MiB/t=3/p=4) to keep per-request cost predictable on a small single
 # instance shared with the app server and SQLite.
 _password_hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 

@@ -1,9 +1,9 @@
 # Application-level reverse proxy for the production `web` container: serves
-# the built frontend and proxies the API. It sits BEHIND the shared edge
-# Caddy (deploy/edge/), which owns ports 80/443, TLS, the landing page and
-# the static prototypes, and forwards /fantasy-adventure-ai* here unchanged.
+# the built frontend and proxies the API. It sits BEHIND a front reverse
+# proxy (see "Production deployment" in the README), which owns ports
+# 80/443 and TLS and forwards /fantasy-adventure-ai* here unchanged.
 # So this instance speaks plain HTTP only, on the internal `edge` Docker
-# network, and security headers / compression live at the edge.
+# network, and security headers / compression live at the front proxy.
 #
 # Everything is served under the /fantasy-adventure-ai prefix. That prefix
 # must match, exactly:
@@ -11,7 +11,7 @@
 #     docker-compose.yml) - a mismatch shows up as a blank page, because the
 #     SPA fallback below answers missing asset URLs with index.html (200);
 #   - SESSION_COOKIE_PATH=/fantasy-adventure-ai in .env (backend cookie);
-#   - the routes in deploy/edge/Caddyfile.
+#   - the route in the front reverse proxy.
 {
 	auto_https off
 }

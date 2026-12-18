@@ -38,7 +38,7 @@ pnpm-debug.log*
 data/*
 !data/.gitkeep
 
-# --- deploy/lightsail/backup.sh output (real user data - never commit) ---
+# --- Database backups (real user data - never commit) ---
 /backups/
 
 # --- Secrets / env ---

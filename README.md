@@ -8,7 +8,7 @@ The narrator is an LLM assistant; game state (accounts, saves, inventory, world 
 
 ## Status
 
-Feature-complete for v1: accounts and saves, the full game loop against a real Gemini narrator (with an offline mock-provider fallback for local dev), and a documented production deployment path to a single AWS Lightsail instance. See [deploy/lightsail/README.md](deploy/lightsail/README.md) to deploy.
+Feature-complete for v1: accounts and saves, the full game loop against a real Gemini narrator (with an offline mock-provider fallback for local dev), and a Docker Compose production setup. See [Production deployment](#production-deployment).
 
 ## Local development
 
@@ -82,27 +82,47 @@ All variables live in `.env` (copied from `.env.example`, gitignored). Docker Co
 | `GEMINI_SAFETY_DANGEROUS_CONTENT` | `BLOCK_ONLY_HIGH` | Safety threshold for dangerous-content generation. One of `BLOCK_NONE` \| `BLOCK_ONLY_HIGH` \| `BLOCK_MEDIUM_AND_ABOVE` \| `BLOCK_LOW_AND_ABOVE` \| `OFF`. |
 | `GEMINI_SAFETY_HARASSMENT` | `BLOCK_ONLY_HIGH` | Safety threshold for harassment content. Same value set as above. |
 | `GEMINI_SAFETY_SEXUALLY_EXPLICIT` | `BLOCK_MEDIUM_AND_ABOVE` | Safety threshold for sexually explicit content. Same value set as above. |
-| `SESSION_COOKIE_PATH` | `/` | Path attribute of the session cookie. Keep `/` for local dev; production sets `/fantasy-adventure-ai` so the cookie isn't sent to other apps sharing the domain. The domain itself (`SITE_ADDRESS`) is configured for the edge proxy in `deploy/edge/.env`, not here. |
+| `SESSION_COOKIE_PATH` | `/` | Path attribute of the session cookie. Keep `/` for local dev; production sets `/fantasy-adventure-ai` so the cookie isn't sent to other apps sharing the domain. The domain itself is configured on your front reverse proxy, not here. |
 | `CONTENT_DIR` | `../content` | Path to the world/items/NPCs/origins YAML content. Overridden to a container-internal path by Docker Compose regardless of `.env` (see above). |
 | `MAX_ITEM_QUANTITY` | `99` | Upper bound the server enforces on any LLM-proposed item quantity (`add_item`/`remove_item`). Provisional - no specific number is mandated anywhere upstream. |
 | `RECENT_CONTEXT_WINDOW` | `10` | Number of recent player/narrator messages kept in the rolling context sent to the LLM each turn. Larger values improve narrative continuity at the cost of more tokens per Gemini call. |
 
 ## Production deployment
 
-In production the app is served under a subdirectory, `https://<domain>/fantasy-adventure-ai/`, so the same domain can host a landing page and other small static prototypes at `/prototypes/<id>/`. Two Docker Compose projects cooperate over a shared `edge` Docker network:
+In production the app is served under a subdirectory, `https://<domain>/fantasy-adventure-ai/`, so it can share a domain with other sites. `docker-compose.yml` with `--profile production` runs `api` plus a `web` container (Caddy, configured by `deploy/Caddyfile`) that serves the frontend built with the `/fantasy-adventure-ai/` base path and proxies `/fantasy-adventure-ai/api/*` to the backend.
 
-- **App** (this directory's `docker-compose.yml`, `--profile production`): `api` plus a `web` container (Caddy) that serves the frontend built with the `/fantasy-adventure-ai/` base path and proxies `/fantasy-adventure-ai/api/*` to the backend. It publishes no ports.
-- **Edge** (`deploy/edge/`): the shared Caddy that owns ports 80/443 and automatic HTTPS, serves the landing page and the prototypes folder, and forwards `/fantasy-adventure-ai*` to the app.
+`web` publishes no ports and speaks plain HTTP. It joins an external Docker network named `edge` under the alias `fantasy-web`, so put any TLS-terminating reverse proxy on that network in front of it and forward `/fantasy-adventure-ai*` to `fantasy-web:80` with the prefix intact. A minimal front proxy with automatic HTTPS:
 
 ```bash
 docker network create edge                                  # once per host
 docker compose --profile production up -d --build           # the app
-cd deploy/edge && cp .env.example .env && docker compose up -d   # the edge (set SITE_ADDRESS first)
+
+cat > Caddyfile.edge <<'EOF'
+example.com {
+	header Strict-Transport-Security "max-age=31536000"
+	header /fantasy-adventure-ai* X-Frame-Options "DENY"
+	reverse_proxy /fantasy-adventure-ai* fantasy-web:80
+}
+EOF
+docker run -d --name edge --restart unless-stopped --network edge \
+  -p 80:80 -p 443:443 -v "$PWD/Caddyfile.edge:/etc/caddy/Caddyfile:ro" \
+  -v edge_caddy_data:/data caddy:2-alpine
 ```
+
+Security headers and compression are expected at that front proxy; the app's own Caddy doesn't set them.
 
 The `--profile production` flag matters — it's what starts the Caddy `web` service alongside `api`. Without it, only `api` starts, which is what local dev overlays use instead (`docker-compose.dev.yml` never runs Caddy, and local dev stays at `http://localhost:5173/` with no subdirectory).
 
-The subdirectory is a build-time setting (`VITE_BASE_PATH` in `docker-compose.yml`) that must match `deploy/Caddyfile`, `deploy/edge/Caddyfile` and `SESSION_COOKIE_PATH`; a mismatch shows up as a blank page. This assumes `.env` is already configured with a real `GEMINI_API_KEY`, `ENVIRONMENT=production` and `SESSION_COOKIE_PATH=/fantasy-adventure-ai`. For the complete walkthrough — provisioning a fresh AWS Lightsail instance, DNS, firewall rules, the edge proxy, adding prototypes, migrating an existing root-level deployment, nightly backups, and testing backup restoration — see **[deploy/lightsail/README.md](deploy/lightsail/README.md)**.
+The subdirectory is a build-time setting (`VITE_BASE_PATH` in `docker-compose.yml`) that must match `deploy/Caddyfile`, your front proxy's route and `SESSION_COOKIE_PATH`; a mismatch shows up as a blank page. This assumes `.env` is already configured with a real `GEMINI_API_KEY`, `ENVIRONMENT=production` and `SESSION_COOKIE_PATH=/fantasy-adventure-ai`.
+
+The database is SQLite in the `sqlite_data` volume. To back it up while the app is running, take a consistent snapshot and copy it out (`backups/` is git-ignored):
+
+```bash
+mkdir -p backups
+docker compose exec -T api python3 -c "import sqlite3; sqlite3.connect('/data/game.db').execute(\"VACUUM INTO '/tmp/backup.db'\")"
+docker compose exec -T api cat /tmp/backup.db > "backups/game-$(date +%Y%m%d-%H%M%S).db"
+docker compose exec -T api rm -f /tmp/backup.db
+```
 
 ## Stack
 

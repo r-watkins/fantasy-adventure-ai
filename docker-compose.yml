@@ -19,26 +19,24 @@ services:
 
   web:
     # Only started for `docker compose --profile production up` (or
-    # COMPOSE_PROFILES=production) - local dev never runs Caddy (Task 9's
-    # decision) and instead layers docker-compose.dev.yml on top of this
-    # same base file, which would otherwise also bring `web` up alongside
-    # dev's own Vite-based `frontend` service for no reason. Task 52's
-    # Lightsail bootstrap script and Task 54's deployment README are the
-    # ones that actually invoke the production profile.
+    # COMPOSE_PROFILES=production) - local dev never runs Caddy and instead
+    # layers docker-compose.dev.yml on top of this same base file, which
+    # would otherwise also bring `web` up alongside dev's own Vite-based
+    # `frontend` service for no reason.
     profiles:
       - production
     build:
       context: ./frontend
       args:
         # Public path the built frontend is served under. Must match the
-        # prefix in deploy/Caddyfile, deploy/edge/Caddyfile and
+        # prefix in deploy/Caddyfile, the front proxy's route and
         # SESSION_COOKIE_PATH in .env.
         VITE_BASE_PATH: /fantasy-adventure-ai/
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    # No published ports: the shared edge Caddy (deploy/edge/) owns 80/443
+    # No published ports: a front reverse proxy (see README) owns 80/443
     # and reaches this container over the external `edge` network by the
     # alias below. It stays on the default network too, to reach `api`.
     networks:
@@ -56,8 +54,8 @@ volumes:
   caddy_config:
 
 networks:
-  # Created once on the host (`docker network create edge`); shared with the
-  # edge compose project in deploy/edge/. Only the production `web` service
+  # Created once on the host (`docker network create edge`); shared with
+  # the front reverse proxy. Only the production `web` service
   # joins it, so local dev never needs it to exist.
   edge:
     external: true
